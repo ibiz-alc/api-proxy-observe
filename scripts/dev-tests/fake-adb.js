@@ -53,7 +53,17 @@ if (cmd === 'shell') {
   // เครื่องนี้ไม่มีเน็ตของตัวเอง (เหมือน SM-A217F ที่ใช้ทดสอบจริง)
   if (line.startsWith('ip route get')) { out('RTNETLINK answers: Network is unreachable'); process.exit(0); }
   if (line.startsWith('dumpsys activity services')) { out('(nothing)'); process.exit(0); }
-  if (line.startsWith('am ')) { process.exit(0); }
+  // แอปบนหน้าจอ (st.top) + launcher — ให้เทสต์ปุ่ม "รีสตาร์ทแอปที่เปิดอยู่"
+  if (line.startsWith('dumpsys activity activities')) {
+    const top = st.top || 'com.sec.android.app.launcher/.activities.LauncherActivity';
+    out(`  topResumedActivity=ActivityRecord{abc u0 ${top} t12}`); process.exit(0);
+  }
+  if (line.startsWith('cmd package resolve-activity')) {
+    if (line.includes('category.HOME')) out('priority=0 preferredOrder=0\ncom.sec.android.app.launcher/.activities.LauncherActivity');
+    else { const pkg = rest[rest.length - 1]; out(`priority=0\n${pkg}/.MainActivity`); }
+    process.exit(0);
+  }
+  if (line.startsWith('am ')) { (st.am = st.am || []).push(line); write(st); process.exit(0); }
   process.exit(0);
 }
 

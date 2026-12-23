@@ -2096,6 +2096,52 @@ async function doInstallCaEmulator(serial) {
     note: 'ติดตั้ง CA เข้า system store แล้ว (restart framework เรียบร้อย) — HTTPS ถอดรหัสได้เลย ยกเว้นแอปที่ทำ certificate pinning' };
 }
 
+// แอปที่เปิดค้างไว้ก่อนตั้ง proxy จะยังใช้ connection เดิม (OkHttp pool) ยิงตรงออกเน็ต → ไม่มี flow เข้า
+// ทั้งที่การ์ดบอกเชื่อมแล้ว · ปุ่มนี้หาแอปที่อยู่หน้าจอ force-stop แล้วเปิดใหม่ให้มันอ่าน proxy ใหม่
+function parseTopPackage(dump) {
+  const m = /(?:topResumedActivity|mResumedActivity|ResumedActivity)[=:][^\n]*?\s([A-Za-z0-9_.]+)\/[A-Za-z0-9_.$]+/.exec(dump || '');
+  return m ? m[1] : null;
+}
+const lastComponentPkg = (out) => {
+  const line = String(out || '').trim().split('\n').pop().trim();
+  return /^[A-Za-z0-9_.]+\/[A-Za-z0-9_.$]+$/.test(line) ? line : null;
+};
+
+app.post('/api/devices/restart-app', express.json(), async (req, res) => {
+  const serial = (req.body || {}).serial;
+  if (!serial) return res.status(400).json({ ok: false, error: 'ต้องระบุ serial' });
+  const S = ['-s', serial];
+  try {
+    const pkg = parseTopPackage(await adb([...S, 'shell', 'dumpsys', 'activity', 'activities']));
+    if (!pkg) return res.status(409).json({ ok: false, error: 'ไม่เจอแอปที่เปิดอยู่บนหน้าจอ — เปิดแอปที่จะดักก่อนแล้วกดใหม่' });
+    // หน้า Home / SystemUI รีสตาร์ทไม่มีประโยชน์ (และ force-stop launcher ทำจอกระพริบ)
+    let home = null;
+    try {
+      home = lastComponentPkg(await adb([...S, 'shell', 'cmd', 'package', 'resolve-activity', '--brief',
+        '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.HOME']));
+    } catch { /* best-effort */ }
+    if (pkg === 'com.android.systemui' || (home && home.startsWith(pkg + '/'))) {
+      return res.status(409).json({ ok: false, error: 'ตอนนี้อยู่หน้า Home — เปิดแอปที่จะดักก่อนแล้วกดใหม่' });
+    }
+    let launch = null;
+    try {
+      launch = lastComponentPkg(await adb([...S, 'shell', 'cmd', 'package', 'resolve-activity', '--brief',
+        '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', pkg]));
+    } catch { /* fallback monkey ข้างล่าง */ }
+    await adb([...S, 'shell', 'am', 'force-stop', pkg]);
+    if (launch) await adb([...S, 'shell', 'am', 'start', '-n', launch]);
+    else {
+      const out = await adb([...S, 'shell', 'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1']);
+      if (/No activities found|aborted/i.test(out)) {
+        return res.status(500).json({ ok: false, pkg, error: `ปิด ${pkg} แล้วแต่เปิดใหม่ไม่ได้ (ไม่มีหน้า launcher) — เปิดเองจากมือถือ` });
+      }
+    }
+    res.json({ ok: true, pkg });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
 app.post('/api/devices/install-ca-emulator', express.json(), async (req, res) => {
   const serial = (req.body || {}).serial;
   if (!serial) return res.status(400).json({ ok: false, error: 'ต้องระบุ serial' });

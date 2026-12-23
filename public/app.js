@@ -3457,6 +3457,19 @@ async function stDisconnectDevice(serial) {
   if (!r.ok) throw new Error(r.error || 'disconnect ไม่สำเร็จ');
 }
 
+// แอปที่เปิดค้างก่อนเชื่อม proxy ยังยิงผ่าน connection เดิม (ไม่ผ่าน proxy) → ปิด-เปิดแอปบนหน้าจอใหม่
+// ผลล่าสุดเก็บไว้ต่อ serial เพื่อโชว์ในการ์ด (การ์ด re-render ทุกรอบ)
+const stRestartedApp = {};
+async function stRestartApp(serial) {
+  const r = await (await fetch('/api/devices/restart-app', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ serial }),
+  })).json();
+  if (!r.ok) throw new Error(r.error || 'รีสตาร์ทแอปไม่สำเร็จ');
+  stRestartedApp[serial] = { pkg: r.pkg, at: new Date() };
+}
+
 // ติดตั้ง CA เข้า system store ของ Android Emulator อัตโนมัติ (auto-trust HTTPS)
 // stBtn ครอบ busy state + จับ error ให้แล้ว — ที่นี่แค่ยิง endpoint + แจ้งผล
 async function stInstallCaEmulator(serial) {
@@ -3902,6 +3915,11 @@ async function renderStatus() {
       // กดตัดเอง = ตั้งใจปลด → ฝั่ง server ปิด auto-reconnect ของเครื่องนี้ให้ด้วย (ใน endpoint disconnect)
       // ไม่งั้น watcher จะเชื่อมกลับทันทีจนปลดไม่ได้
       acts.push(stBtn('⛔ ตัดการเชื่อมต่อ', () => stDisconnectDevice(dev.serial), 'stop'));
+      acts.push(stBtn('🔄 รีสตาร์ทแอปที่เปิดอยู่', () => stRestartApp(dev.serial), '',
+        'ปิดแล้วเปิดแอปที่อยู่บนหน้าจอมือถือใหม่\n'
+        + 'ใช้เมื่อเชื่อมแล้วแต่ไม่มี flow ของแอปเข้า — แอปที่เปิดค้างไว้ก่อนเชื่อม proxy ยังใช้ connection เดิมที่ไม่ผ่าน proxy'));
+      const rs = stRestartedApp[dev.serial];
+      if (rs) details.push(`🔄 รีสตาร์ท ${rs.pkg} แล้ว (${rs.at.toLocaleTimeString()})`);
     }
     // ปุ่มแชร์เน็ตของเครื่องนี้ (แยกรายเครื่อง) — emulator ไม่ต้องมี เพราะใช้เน็ตของ Mac อยู่แล้ว
     if (!dev.emulator) {
